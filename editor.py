@@ -181,7 +181,7 @@ def api_browse():
                 continue
             full = os.path.join(path, name)
             is_dir = os.path.isdir(full)
-            if is_dir or name.lower().endswith('.json'):
+            if is_dir or not name.startswith('.'):
                 entries.append({"name": name, "is_dir": is_dir, "path": full})
         entries.sort(key=lambda e: (0 if e["is_dir"] else 1, e["name"].lower()))
         parent_dir = os.path.dirname(path)
