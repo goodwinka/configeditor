@@ -24,10 +24,11 @@ state = {
 def detect_and_parse(content: str):
     """
     Detect file format and parse JSON.
-    Handles three formats:
+    Handles four formats:
       - plain JSON: {...} or [...]
       - string-wrapped: "<escaped json>" (the whole file is a JSON string)
       - object-key: {"<escaped json>": ...} (inner JSON used as object key)
+      - bare-key: {"<escaped json>"} (inner JSON as object key with no value)
     Returns (data, fmt).
     """
     content = content.strip()
@@ -39,19 +40,35 @@ def detect_and_parse(content: str):
         return data, "string_wrapped"
 
     # Format: regular JSON object or array
-    data = json.loads(content)
+    try:
+        data = json.loads(content)
 
-    # Check if it's an object where the only key is itself escaped JSON
-    if isinstance(data, dict) and len(data) == 1:
-        key = next(iter(data))
-        if key.strip().startswith(("{", "[")):
-            try:
-                inner_data = json.loads(key)
-                return inner_data, "object_key"
-            except Exception:
-                pass
+        # Check if it's an object where the only key is itself escaped JSON
+        if isinstance(data, dict) and len(data) == 1:
+            key = next(iter(data))
+            if key.strip().startswith(("{", "[")):
+                try:
+                    inner_data = json.loads(key)
+                    return inner_data, "object_key"
+                except Exception:
+                    pass
 
-    return data, "plain"
+        return data, "plain"
+
+    except json.JSONDecodeError:
+        pass
+
+    # Format: bare-key — {"<escaped json>"} with no colon or value.
+    # Some engines (e.g. Unity) serialize this way.  The outer braces wrap a
+    # single JSON string that itself contains the real data.
+    if content.startswith('{') and content.endswith('}'):
+        inner = content[1:-1].strip()
+        if inner.startswith('"'):
+            inner_str = json.loads(inner)   # unescape the string
+            data = json.loads(inner_str)    # parse the inner JSON
+            return data, "bare_key"
+
+    raise json.JSONDecodeError("Unrecognised file format", content, 0)
 
 
 def serialize_back(data, fmt: str) -> str:
@@ -61,6 +78,8 @@ def serialize_back(data, fmt: str) -> str:
         return json.dumps(inner_json, ensure_ascii=False)
     if fmt == "object_key":
         return json.dumps({inner_json: ""}, ensure_ascii=False)
+    if fmt == "bare_key":
+        return '{' + json.dumps(inner_json, ensure_ascii=False) + '}'
     return inner_json
 
 
