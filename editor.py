@@ -157,6 +157,46 @@ def api_serialize_nested():
         return jsonify({"error": str(e)}), 400
 
 
+@app.route("/api/browse", methods=["POST"])
+def api_browse():
+    """List directory contents for the file browser dialog."""
+    path = request.json.get("path", "").strip()
+    if not path:
+        path = os.path.expanduser("~")
+    # If given a file path, start from its directory
+    if os.path.isfile(path):
+        path = os.path.dirname(path)
+    # Walk up until we find a valid directory
+    while path and not os.path.isdir(path):
+        parent = os.path.dirname(path)
+        if parent == path:
+            path = os.path.expanduser("~")
+            break
+        path = parent
+    try:
+        names = os.listdir(path)
+        entries = []
+        for name in names:
+            if name.startswith('.'):
+                continue
+            full = os.path.join(path, name)
+            is_dir = os.path.isdir(full)
+            if is_dir or name.lower().endswith('.json'):
+                entries.append({"name": name, "is_dir": is_dir, "path": full})
+        entries.sort(key=lambda e: (0 if e["is_dir"] else 1, e["name"].lower()))
+        parent_dir = os.path.dirname(path)
+        return jsonify({
+            "ok": True,
+            "current": path,
+            "parent": parent_dir if parent_dir != path else None,
+            "entries": entries
+        })
+    except PermissionError:
+        return jsonify({"error": "Permission denied"}), 403
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         filepath = sys.argv[1]
