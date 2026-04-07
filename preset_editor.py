@@ -68,6 +68,7 @@ class PresetEditor:
         self.file_path = None
         self.raw_data = None   # original parsed Python obj (with escaped strings intact)
         self.data = None       # fully deep-parsed data
+        self._outer_braces = False  # True when file uses the {"..."} wrapping format
 
         # --- toolbar ---
         toolbar = ttk.Frame(root)
@@ -142,8 +143,17 @@ class PresetEditor:
     def load(self, path):
         try:
             with open(path, "r", encoding="utf-8") as f:
-                text = f.read()
-            self.raw_data = json.loads(text)
+                text = f.read().strip()
+            self._outer_braces = False
+            try:
+                self.raw_data = json.loads(text)
+            except json.JSONDecodeError:
+                # Handle {"..."} format: file wrapped in extra braces around a JSON string.
+                if text.startswith('{') and text.endswith('}'):
+                    self.raw_data = json.loads(text[1:-1])
+                    self._outer_braces = True
+                else:
+                    raise
             self.data = deep_parse(self.raw_data)
             self.file_path = path
             self.path_label.config(text=path)
@@ -168,7 +178,13 @@ class PresetEditor:
         try:
             output = deep_serialize(self.data, self.raw_data)
             with open(path, "w", encoding="utf-8") as f:
-                json.dump(output, f, ensure_ascii=False)
+                if self._outer_braces:
+                    # Restore the original {"..."} wrapping format.
+                    f.write('{')
+                    json.dump(output, f, ensure_ascii=False)
+                    f.write('}')
+                else:
+                    json.dump(output, f, ensure_ascii=False)
             messagebox.showinfo("Saved", f"Saved to {path}")
         except Exception as e:
             messagebox.showerror("Error", str(e))
