@@ -75,15 +75,45 @@
   /* Toast */
   #toast { position: fixed; bottom: 20px; right: 20px; background: #323232; color: #fff; padding: 10px 18px; border-radius: 4px; font-size: 13px; display: none; z-index: 200; }
   #toast.error { background: #c72; }
+
+  /* File browser modal */
+  #fb-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 150; align-items: center; justify-content: center; }
+  #fb-overlay.show { display: flex; }
+  #fb-modal { background: #2d2d2d; border: 1px solid #555; border-radius: 6px; width: 580px; max-width: 92vw; height: 480px; max-height: 88vh; display: flex; flex-direction: column; }
+  #fb-title { padding: 10px 14px; font-weight: bold; border-bottom: 1px solid #444; color: #9cdcfe; font-size: 14px; }
+  #fb-path-bar { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-bottom: 1px solid #3a3a3a; background: #252526; }
+  #fb-path-display { flex: 1; padding: 4px 8px; background: #1e1e1e; color: #9cdcfe; border: 1px solid #444; border-radius: 3px; font-family: monospace; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  #fb-up-btn { padding: 4px 10px; background: #3c3c3c; color: #d4d4d4; border: 1px solid #555; border-radius: 3px; cursor: pointer; font-size: 13px; white-space: nowrap; flex-shrink: 0; }
+  #fb-up-btn:hover:not(:disabled) { background: #505050; }
+  #fb-up-btn:disabled { opacity: 0.4; cursor: default; }
+  #fb-list { flex: 1; overflow-y: auto; padding: 4px 0; }
+  #fb-list:empty::after { content: 'Empty folder'; display: block; padding: 12px 14px; color: #666; font-style: italic; font-size: 13px; }
+  .fb-entry { display: flex; align-items: center; gap: 8px; padding: 5px 14px; cursor: pointer; user-select: none; }
+  .fb-entry:hover { background: #2a2d2e; }
+  .fb-entry.selected { background: #094771; }
+  .fb-entry.selected:hover { background: #0d5a9a; }
+  .fb-icon { font-size: 14px; width: 18px; flex-shrink: 0; text-align: center; }
+  .fb-name { font-size: 13px; color: #d4d4d4; }
+  .fb-entry.is-dir .fb-name { color: #e8c46a; }
+  #fb-filename-row { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid #3a3a3a; background: #252526; }
+  #fb-filename-label { font-size: 12px; color: #888; white-space: nowrap; }
+  #fb-filename-input { flex: 1; padding: 5px 8px; background: #1e1e1e; color: #d4d4d4; border: 1px solid #555; border-radius: 3px; font-size: 13px; outline: none; }
+  #fb-filename-input:focus { border-color: #0e639c; }
+  #fb-footer { padding: 8px 12px; border-top: 1px solid #444; display: flex; gap: 8px; justify-content: flex-end; }
+  #fb-footer button { padding: 6px 18px; border-radius: 3px; cursor: pointer; font-size: 13px; border: none; }
+  #fb-confirm-btn { background: #0e639c; color: #fff; }
+  #fb-confirm-btn:hover { background: #1177bb; }
+  #fb-cancel-btn2 { background: #3c3c3c; color: #d4d4d4; }
+  #fb-cancel-btn2:hover { background: #505050; }
 </style>
 </head>
 <body>
 
 <div id="toolbar">
-  <input id="filepath-input" type="text" placeholder="File path..." value="{{ filepath or '' }}">
-  <button onclick="openFile()">Open</button>
+  <input id="filepath-input" type="text" placeholder="File path..." value="{{ filepath or '' }}" onkeydown="if(event.key==='Enter')openFile()">
+  <button onclick="openFileBrowser('open')">Open</button>
   <button onclick="saveFile()" class="danger">Save</button>
-  <button onclick="saveAsFile()">Save As...</button>
+  <button onclick="openFileBrowser('save')">Save As...</button>
   <span id="status">No file loaded</span>
 </div>
 
@@ -127,6 +157,26 @@
 </div>
 
 <div id="toast"></div>
+
+<!-- File browser modal -->
+<div id="fb-overlay">
+  <div id="fb-modal">
+    <div id="fb-title">Open File</div>
+    <div id="fb-path-bar">
+      <span id="fb-path-display"></span>
+      <button id="fb-up-btn" onclick="fbGoUp()">↑ Up</button>
+    </div>
+    <div id="fb-list"></div>
+    <div id="fb-filename-row">
+      <span id="fb-filename-label">File name:</span>
+      <input id="fb-filename-input" type="text" autocomplete="off" spellcheck="false">
+    </div>
+    <div id="fb-footer">
+      <button id="fb-cancel-btn2" onclick="fbCancel()">Cancel</button>
+      <button id="fb-confirm-btn" onclick="fbConfirm()">Open</button>
+    </div>
+  </div>
+</div>
 
 <script>
 // ─── State ───────────────────────────────────────────────────────────────────
@@ -232,19 +282,6 @@ async function saveFile() {
   showToast('File saved');
 }
 
-async function saveAsFile() {
-  const fp = prompt('Save as path:', document.getElementById('filepath-input').value.trim());
-  if (!fp) return;
-  // Push current state first
-  await pushCurrentData();
-  const res = await fetch('/api/save', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({filepath: fp}) });
-  const json = await res.json();
-  if (json.error) { showToast(json.error, true); return; }
-  document.getElementById('filepath-input').value = fp;
-  modified = false;
-  setStatus('Saved as: ' + fp);
-  showToast('Saved as: ' + fp);
-}
 
 async function pushCurrentData() {
   // Sync full data to server
@@ -583,6 +620,156 @@ document.getElementById('modal-edit-value').addEventListener('keydown', (e) => {
 // Close modal on overlay click
 document.getElementById('modal-overlay').addEventListener('click', (e) => {
   if (e.target === document.getElementById('modal-overlay')) closeModal();
+});
+
+// ─── File browser ────────────────────────────────────────────────────────────
+let fbMode = 'open';
+let fbCurrentDir = '';
+let fbParentDir = null;
+let fbSelectedEntry = null;
+
+function openFileBrowser(mode) {
+  fbMode = mode;
+  fbSelectedEntry = null;
+  document.getElementById('fb-title').textContent = mode === 'open' ? 'Open File' : 'Save As';
+  document.getElementById('fb-confirm-btn').textContent = mode === 'open' ? 'Open' : 'Save';
+  document.getElementById('fb-filename-label').textContent = mode === 'open' ? 'File name:' : 'Save as:';
+
+  const curPath = document.getElementById('filepath-input').value.trim();
+  document.getElementById('fb-filename-input').value =
+    (mode === 'save' && curPath) ? curPath.split(/[\\/]/).pop() : '';
+
+  fbBrowse(curPath || '');
+  document.getElementById('fb-overlay').classList.add('show');
+  setTimeout(() => document.getElementById('fb-filename-input').focus(), 50);
+}
+
+async function fbBrowse(path) {
+  const res = await fetch('/api/browse', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({path})
+  });
+  const data = await res.json();
+  if (data.error) { showToast(data.error, true); return; }
+
+  fbCurrentDir = data.current;
+  fbParentDir = data.parent;
+  fbSelectedEntry = null;
+
+  document.getElementById('fb-path-display').textContent = data.current;
+  document.getElementById('fb-up-btn').disabled = !data.parent;
+
+  const list = document.getElementById('fb-list');
+  list.innerHTML = '';
+
+  for (const entry of data.entries) {
+    const div = document.createElement('div');
+    div.className = 'fb-entry' + (entry.is_dir ? ' is-dir' : '');
+
+    const icon = document.createElement('span');
+    icon.className = 'fb-icon';
+    icon.textContent = entry.is_dir ? '📁' : '📄';
+
+    const name = document.createElement('span');
+    name.className = 'fb-name';
+    name.textContent = entry.name;
+
+    div.appendChild(icon);
+    div.appendChild(name);
+
+    div.addEventListener('click', () => fbSelect(div, entry));
+    div.addEventListener('dblclick', () => fbActivate(entry));
+
+    list.appendChild(div);
+  }
+}
+
+function fbSelect(el, entry) {
+  document.querySelectorAll('#fb-list .fb-entry').forEach(e => e.classList.remove('selected'));
+  el.classList.add('selected');
+  fbSelectedEntry = entry;
+  if (!entry.is_dir) {
+    document.getElementById('fb-filename-input').value = entry.name;
+  }
+}
+
+function fbActivate(entry) {
+  if (entry.is_dir) {
+    fbBrowse(entry.path);
+  } else if (fbMode === 'open') {
+    fbDoOpen(entry.path);
+  }
+}
+
+function fbGoUp() {
+  if (fbParentDir) fbBrowse(fbParentDir);
+}
+
+function fbCancel() {
+  document.getElementById('fb-overlay').classList.remove('show');
+}
+
+async function fbConfirm() {
+  const fn = document.getElementById('fb-filename-input').value.trim();
+
+  if (fbMode === 'open') {
+    // If user typed nothing and selected a file entry, use that
+    if (!fn && fbSelectedEntry && !fbSelectedEntry.is_dir) {
+      fbDoOpen(fbSelectedEntry.path);
+      return;
+    }
+    if (!fn) { showToast('Select or enter a file name', true); return; }
+    // Absolute path typed directly
+    const fullPath = (fn.startsWith('/') || fn.includes(':\\'))
+      ? fn
+      : fbCurrentDir.replace(/\/+$/, '') + '/' + fn;
+    fbDoOpen(fullPath);
+  } else {
+    if (!fn) { showToast('Enter a file name', true); return; }
+    const fullPath = (fn.startsWith('/') || fn.includes(':\\'))
+      ? fn
+      : fbCurrentDir.replace(/\/+$/, '') + '/' + fn;
+    fbCancel();
+    await pushCurrentData();
+    const res = await fetch('/api/save', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({filepath: fullPath})
+    });
+    const json = await res.json();
+    if (json.error) { showToast(json.error, true); return; }
+    document.getElementById('filepath-input').value = fullPath;
+    modified = false;
+    setStatus('Saved as: ' + fullPath);
+    showToast('Saved as: ' + fullPath);
+  }
+}
+
+async function fbDoOpen(path) {
+  fbCancel();
+  document.getElementById('filepath-input').value = path;
+  const res = await fetch('/api/open', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({filepath: path})
+  });
+  const json = await res.json();
+  if (json.error) { showToast(json.error, true); return; }
+  rootData = json.data;
+  modified = false;
+  setStatus(`Loaded [${json.fmt}]: ${path}`);
+  renderTree();
+  clearEdit();
+}
+
+document.getElementById('fb-overlay').addEventListener('click', (e) => {
+  if (e.target === document.getElementById('fb-overlay')) fbCancel();
+});
+
+document.getElementById('fb-filename-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') fbConfirm();
+  if (e.key === 'Escape') fbCancel();
 });
 
 // ─── Init ─────────────────────────────────────────────────────────────────────
